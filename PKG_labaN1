@@ -1,0 +1,288 @@
+import tkinter as tk
+from tkinter import colorchooser, ttk
+
+
+class ColorConverterApp:
+    def __init__(self, root):
+        self.root = root
+        self.root.title("Цветовые модели: CMYK ↔ RGB ↔ HSV (Вариант 7)")
+        self.root.geometry("860x440")
+        self.root.resizable(False, False)
+
+        self.is_updating = False
+        self.current_rgb = (52, 152, 219)
+
+        self.limits = {
+            "c": (0, 100),
+            "m": (0, 100),
+            "y": (0, 100),
+            "k": (0, 100),
+            "r": (0, 255),
+            "g": (0, 255),
+            "b": (0, 255),
+            "h": (0, 360),
+            "s": (0, 100),
+            "v": (0, 100),
+        }
+
+        self.vars = {}
+        self._build_ui()
+        self.update_from_rgb(*self.current_rgb)
+
+    def _build_ui(self):
+        top_frame = tk.Frame(self.root, padx=15, pady=12)
+        top_frame.pack(fill="x")
+
+        self.preview = tk.Canvas(
+            top_frame, width=110, height=55, highlightthickness=1, highlightbackground="#888"
+        )
+        self.preview.pack(side="left")
+
+        btn_palette = ttk.Button(
+            top_frame, text="Выбрать из палитры...", command=self.pick_from_palette
+        )
+        btn_palette.pack(side="left", padx=15)
+
+        self.hex_label = tk.Label(top_frame, text="#3498db", font=("Segoe UI", 11, "bold"))
+        self.hex_label.pack(side="left", padx=5)
+
+        self.warn_label = tk.Label(
+            top_frame,
+            text="",
+            fg="#b45309",
+            font=("Segoe UI", 9),
+            wraplength=430,
+            justify="left",
+        )
+        self.warn_label.pack(side="left", padx=15)
+
+        models_frame = tk.Frame(self.root, padx=15, pady=5)
+        models_frame.pack(fill="both", expand=True)
+
+        self._create_model_card(
+            models_frame,
+            "CMYK (%)",
+            "cmyk",
+            [("C (Cyan)", "c"), ("M (Magenta)", "m"), ("Y (Yellow)", "y"), ("K (Black)", "k")],
+            0,
+        )
+        self._create_model_card(
+            models_frame,
+            "RGB (0–255)",
+            "rgb",
+            [("R (Red)", "r"), ("G (Green)", "g"), ("B (Blue)", "b")],
+            1,
+        )
+        self._create_model_card(
+            models_frame,
+            "HSV (H: 0–360°, S/V: %)",
+            "hsv",
+            [("H (Hue)", "h"), ("S (Saturation)", "s"), ("V (Value)", "v")],
+            2,
+        )
+
+    def _create_model_card(self, parent, title, model_key, channels, col):
+        frame = ttk.LabelFrame(parent, text=title, padding=12)
+        frame.grid(row=0, column=col, sticky="nsew", padx=6)
+        parent.columnconfigure(col, weight=1)
+
+        for label_text, key in channels:
+            min_v, max_v = self.limits[key]
+            row_frame = tk.Frame(frame)
+            row_frame.pack(fill="x", pady=6)
+
+            header = tk.Frame(row_frame)
+            header.pack(fill="x")
+
+            tk.Label(header, text=label_text, font=("Segoe UI", 10)).pack(side="left")
+
+            str_var = tk.StringVar(value="0")
+            int_var = tk.IntVar(value=0)
+            self.vars[key] = (str_var, int_var)
+
+            entry = ttk.Entry(header, textvariable=str_var, width=7, justify="right")
+            entry.pack(side="right")
+            entry.bind("<Return>", lambda e, m=model_key: self.on_entry_commit(m))
+            entry.bind("<FocusOut>", lambda e, m=model_key: self.on_entry_commit(m))
+
+            scale = tk.Scale(
+                row_frame,
+                from_=min_v,
+                to=max_v,
+                orient="horizontal",
+                variable=int_var,
+                showvalue=False,
+                command=lambda val, k=key, m=model_key: self.on_slider_move(k, m, val),
+            )
+            scale.pack(fill="x", pady=(2, 0))
+    @staticmethod
+    def rgb_to_cmyk(r, g, b):
+        r1, g1, b1 = r / 255.0, g / 255.0, b / 255.0
+        k = 1.0 - max(r1, g1, b1)
+        if k >= 0.999999:
+            return 0, 0, 0, 100
+        c = (1.0 - r1 - k) / (1.0 - k)
+        m = (1.0 - g1 - k) / (1.0 - k)
+        y = (1.0 - b1 - k) / (1.0 - k)
+        return round(c * 100), round(m * 100), round(y * 100), round(k * 100)
+
+    @staticmethod
+    def cmyk_to_rgb(c, m, y, k):
+        r = round(255 * (1 - c / 100.0) * (1 - k / 100.0))
+        g = round(255 * (1 - m / 100.0) * (1 - k / 100.0))
+        b = round(255 * (1 - y / 100.0) * (1 - k / 100.0))
+        return r, g, b
+
+    @staticmethod
+    def rgb_to_hsv(r, g, b):
+        r1, g1, b1 = r / 255.0, g / 255.0, b / 255.0
+        cmax, cmin = max(r1, g1, b1), min(r1, g1, b1)
+        d = cmax - cmin
+
+        if d == 0:
+            h = 0
+        elif cmax == r1:
+            h = 60 * (((g1 - b1) / d) % 6)
+        elif cmax == g1:
+            h = 60 * (((b1 - r1) / d) + 2)
+        else:
+            h = 60 * (((r1 - g1) / d) + 4)
+
+        s = 0 if cmax == 0 else (d / cmax)
+        return round(h), round(s * 100), round(cmax * 100)
+
+    @staticmethod
+    def hsv_to_rgb(h, s, v):
+        h1 = (h % 360) / 60.0
+        s1, v1 = s / 100.0, v / 100.0
+        c = v1 * s1
+        x = c * (1 - abs((h1 % 2) - 1))
+        m = v1 - c
+
+        if 0 <= h1 < 1:
+            r1, g1, b1 = c, x, 0
+        elif 1 <= h1 < 2:
+            r1, g1, b1 = x, c, 0
+        elif 2 <= h1 < 3:
+            r1, g1, b1 = 0, c, x
+        elif 3 <= h1 < 4:
+            r1, g1, b1 = 0, x, c
+        elif 4 <= h1 < 5:
+            r1, g1, b1 = x, 0, c
+        else:
+            r1, g1, b1 = c, 0, x
+
+        return round((r1 + m) * 255), round((g1 + m) * 255), round((b1 + m) * 255)
+
+    def _set_pair(self, key, val):
+        str_var, int_var = self.vars[key]
+        str_var.set(str(val))
+        int_var.set(val)
+
+    def _parse_and_clamp(self, key, warnings):
+        str_var, _ = self.vars[key]
+        min_v, max_v = self.limits[key]
+        raw = str_var.get().replace(",", ".").strip()
+        try:
+            num = float(raw)
+        except ValueError:
+            warnings.append(f"{key.upper()}: некорректный ввод → сброшено в {min_v}")
+            return min_v
+
+        if num < min_v:
+            warnings.append(f"{key.upper()} ({num}) < {min_v} → обрезано до {min_v}")
+            return min_v
+        if num > max_v:
+            warnings.append(f"{key.upper()} ({num}) > {max_v} → обрезано до {max_v}")
+            return max_v
+
+        rounded = round(num)
+        if rounded != num:
+            warnings.append(f"{key.upper()} ({num}) округлено до {rounded}")
+        return rounded
+
+    def on_slider_move(self, key, model_key, val):
+        if self.is_updating:
+            return
+        self.vars[key][0].set(str(int(float(val))))
+        self.warn_label.config(text="")
+        self.recalculate_from_model(model_key)
+
+    def on_entry_commit(self, model_key):
+        if self.is_updating:
+            return
+        self.recalculate_from_model(model_key)
+
+    def recalculate_from_model(self, model_key):
+        self.is_updating = True
+        warnings = []
+
+        if model_key == "cmyk":
+            c = self._parse_and_clamp("c", warnings)
+            m = self._parse_and_clamp("m", warnings)
+            y = self._parse_and_clamp("y", warnings)
+            k = self._parse_and_clamp("k", warnings)
+            for key, val in zip(("c", "m", "y", "k"), (c, m, y, k)):
+                self._set_pair(key, val)
+            r, g, b = self.cmyk_to_rgb(c, m, y, k)
+            self.is_updating = False
+            self.update_from_rgb(r, g, b, skip_model="cmyk")
+
+        elif model_key == "rgb":
+            r = self._parse_and_clamp("r", warnings)
+            g = self._parse_and_clamp("g", warnings)
+            b = self._parse_and_clamp("b", warnings)
+            for key, val in zip(("r", "g", "b"), (r, g, b)):
+                self._set_pair(key, val)
+            self.is_updating = False
+            self.update_from_rgb(r, g, b, skip_model="rgb")
+
+        elif model_key == "hsv":
+            h = self._parse_and_clamp("h", warnings)
+            s = self._parse_and_clamp("s", warnings)
+            v = self._parse_and_clamp("v", warnings)
+            for key, val in zip(("h", "s", "v"), (h, s, v)):
+                self._set_pair(key, val)
+            r, g, b = self.hsv_to_rgb(h, s, v)
+            self.is_updating = False
+            self.update_from_rgb(r, g, b, skip_model="hsv")
+
+        self.warn_label.config(text=" | ".join(warnings))
+
+    def update_from_rgb(self, r, g, b, skip_model=None):
+        self.is_updating = True
+        self.current_rgb = (r, g, b)
+
+        if skip_model != "rgb":
+            for key, val in zip(("r", "g", "b"), (r, g, b)):
+                self._set_pair(key, val)
+
+        if skip_model != "cmyk":
+            cmyk = self.rgb_to_cmyk(r, g, b)
+            for key, val in zip(("c", "m", "y", "k"), cmyk):
+                self._set_pair(key, val)
+
+        if skip_model != "hsv":
+            hsv = self.rgb_to_hsv(r, g, b)
+            for key, val in zip(("h", "s", "v"), hsv):
+                self._set_pair(key, val)
+
+        hex_color = f"#{r:02x}{g:02x}{b:02x}"
+        self.preview.configure(bg=hex_color)
+        self.hex_label.config(text=hex_color)
+        self.is_updating = False
+
+    def pick_from_palette(self):
+        color = colorchooser.askcolor(
+            color=self.hex_label.cget("text"), title="Выберите цвет"
+        )
+        if color and color[0]:
+            self.warn_label.config(text="")
+            r, g, b = map(round, color[0])
+            self.update_from_rgb(r, g, b)
+
+
+if __name__ == "__main__":
+    root = tk.Tk()
+    app = ColorConverterApp(root)
+    root.mainloop()

@@ -1,0 +1,11 @@
+__pycache__/
+*.py[cod]
+build/
+dist/
+*.spec
+*.exe
+venv/
+.venv/
+.idea/
+.vscode/
+TestImages_2GB/
